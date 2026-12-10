@@ -41,7 +41,10 @@ class InterpreteMiniLang:
             nombre = expr[1]
             if nombre not in self.valores:
                 raise ErrorEjecucion(f'Variable desconocida: {nombre}')
-            return self.valores[nombre]
+            valor = self.valores[nombre]
+            if valor is None:
+                raise ErrorEjecucion(f'Variable "{nombre}" utilizada sin inicializar')
+            return valor
         if kind == 'numero':
             texto = expr[1]
             return float(texto) if ('.' in texto or 'e' in texto.lower()) else int(texto)
@@ -112,7 +115,10 @@ class InterpreteMiniLang:
                     self.sentencias(instr[1])
                     if not self.condicion(instr[2]): break
             elif clase == 'seleccion':
-                valor = self.valores[instr[1]]
+                nombre_selector = instr[1]
+                valor = self.valores[nombre_selector]
+                if valor is None:
+                    raise ErrorEjecucion(f'Variable "{nombre_selector}" utilizada sin inicializar')
                 seleccionado = next((caso[2] for caso in instr[2] if int(caso[1]) == valor), instr[3])
                 self.sentencias(seleccionado)
             else:
@@ -125,7 +131,7 @@ class InterpreteMiniLang:
             tipo = declaracion[1][1]
             for nombre, _linea in declaracion[2]:
                 self.tipos[nombre] = tipo
-                self.valores[nombre] = 0.0 if tipo == 'float' else '\0' if tipo == 'char' else 0
+                self.valores[nombre] = None  # Sin inicializar hasta recibir una asignación o read
         self.sentencias(self.programa[2])
 
 if __name__ == '__main__':
