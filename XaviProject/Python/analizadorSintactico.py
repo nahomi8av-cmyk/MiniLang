@@ -1,3 +1,9 @@
+"""Analizador SLR de MiniLang: sintaxis, semántica, TAC y generación de C.
+
+Requiere: pandas, openpyxl y data/tablaSintactica.xlsx.
+La tabla debe usar estados I0...I94, acciones I#, P# y GOTO I#.
+P0 es aceptación; P1-P46 son las producciones acordadas.
+"""
 import os
 import re
 import pandas as pd
@@ -71,6 +77,7 @@ class AnalizadorSintactico:
         self.__tipos_temporales = {}
         self.errores = []
         self.__aceptado = False
+        self.programa_validado = None
         self.codigo_c = ""
         self.archivo_codigo_c = None
 
@@ -322,6 +329,7 @@ class AnalizadorSintactico:
                                 self.__registrar_declaraciones(programa[1])
                                 self.__sentencias(programa[2])
                                 if not self.errores:
+                                    self.programa_validado = programa
                                     self.codigo_intermedio = self.__construir_intermedio_c()
                                     self.codigo_c = self.__construir_codigo_c(programa)
                                     # El main.py sigue guardando codigo_intermedio en .txt.

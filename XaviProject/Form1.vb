@@ -1,10 +1,22 @@
-﻿Public Class Form1
+﻿Imports System.Diagnostics
+Imports System.IO
+Imports System.Threading.Tasks
+Imports System.Text
+
+Public Class Form1
 
     ' VARIABLES GLOBALES
 
     Dim contadorPestañas As Integer = 1
     Dim pestañaHoverX As Integer = -1
     Dim timerEjecucion As New Timer()
+
+    ' Ejecución y consola interactiva
+    Private procesoPrograma As Process = Nothing
+    Private compilando As Boolean = False
+    Private txtEntradaPrograma As TextBox
+    Private btnEnviarEntrada As Button
+    Private lblEntrada As Label
 
 
 
@@ -14,6 +26,7 @@
     Private Sub Form1_Load(sender As Object, e As EventArgs) Handles MyBase.Load
         ConfigurarTabControl()
         ConfigurarTimer()
+        ConfigurarEntradaPrograma()
         SplitContainer1.Panel2Collapsed = True
         NuevoToolStripMenuItem_Click(Nothing, Nothing)
     End Sub
@@ -31,7 +44,7 @@
 
     Private Sub TimerEjecucion_Tick(sender As Object, e As EventArgs)
         timerEjecucion.Stop()
-        EjecutarAnalisis()
+        EjecutarAnalisis(False)
     End Sub
 
 
@@ -210,65 +223,271 @@
     End Sub
 
     Private Sub EjecutarToolStripMenuItem_Click(sender As Object, e As EventArgs) Handles EjecutarToolStripMenuItem.Click
-        EjecutarAnalisis()
+        timerEjecucion.Stop()
+        EjecutarAnalisis(True)
     End Sub
 
-    Private Sub EjecutarAnalisis()
-        Dim editor As RichTextBox = ObtenerEditorActivo()
-        If editor Is Nothing Then Exit Sub
+    ' ================================================================
+    ' CONSOLA INTERACTIVA: campo de entrada debajo de RichTextBox2.
+    ' ================================================================
+    Private Sub ConfigurarEntradaPrograma()
+        Dim panel As Control = RichTextBox2.Parent
 
-        Dim rutaEntrada As String = TabControl.SelectedTab.ToolTipText
-        If String.IsNullOrEmpty(rutaEntrada) Then Exit Sub
+        Dim barra As New Panel With {
+            .Dock = DockStyle.Bottom,
+            .Height = 34
+        }
 
-        IO.File.WriteAllText(rutaEntrada, editor.Text)
+        lblEntrada = New Label With {
+            .Text = "Entrada:",
+            .Dock = DockStyle.Left,
+            .Width = 65,
+            .TextAlign = ContentAlignment.MiddleLeft
+        }
 
-        Dim rutaRaiz As String = IO.Path.GetFullPath(IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", ".."))
-        Dim rutaPython As String = IO.Path.Combine(rutaRaiz, "Python", "main.py")
-        Dim rutaPythonExe As String = IO.Path.Combine(rutaRaiz, "Python", ".venv", "Scripts", "python.exe")
+        btnEnviarEntrada = New Button With {
+            .Text = "Enviar",
+            .Dock = DockStyle.Right,
+            .Width = 75,
+            .Enabled = False
+        }
 
-        If Not IO.File.Exists(rutaPython) Then
-            MessageBox.Show("No se encontró el analizador en:" & vbCrLf & rutaPython)
-            Exit Sub
+        txtEntradaPrograma = New TextBox With {
+            .Dock = DockStyle.Fill,
+            .Enabled = False
+        }
+
+        AddHandler btnEnviarEntrada.Click, AddressOf EnviarEntrada
+        AddHandler txtEntradaPrograma.KeyDown, AddressOf Entrada_KeyDown
+
+        barra.Controls.Add(txtEntradaPrograma)
+        barra.Controls.Add(lblEntrada)
+        barra.Controls.Add(btnEnviarEntrada)
+        panel.Controls.Add(barra)
+        barra.BringToFront()
+    End Sub
+
+    Private Sub Entrada_KeyDown(sender As Object, e As KeyEventArgs)
+        If e.KeyCode = Keys.Enter Then
+            e.SuppressKeyPress = True
+            EnviarEntrada(Nothing, EventArgs.Empty)
         End If
+    End Sub
 
+    Private Sub EnviarEntrada(sender As Object, e As EventArgs)
+        If procesoPrograma Is Nothing Then Return
         Try
-            Dim proceso As New Process()
-            proceso.StartInfo.FileName = rutaPythonExe
-            proceso.StartInfo.Arguments = $"""{rutaPython}"" ""{rutaEntrada}"""
-            proceso.StartInfo.UseShellExecute = False
-            proceso.StartInfo.RedirectStandardOutput = True
-            proceso.StartInfo.RedirectStandardError = True
-            proceso.StartInfo.CreateNoWindow = True
-            proceso.Start()
-
-            MostrarResultados(proceso.StandardOutput.ReadToEnd())
-
+            If procesoPrograma.HasExited Then Return
+            Dim dato As String = txtEntradaPrograma.Text
+            procesoPrograma.StandardInput.WriteLine(dato)
+            procesoPrograma.StandardInput.Flush()
+            txtEntradaPrograma.Clear()
         Catch ex As Exception
-            MessageBox.Show("Error al ejecutar Python: " & ex.Message)
+            RichTextBox2.AppendText(Environment.NewLine &
+                                    "ERROR al enviar entrada: " & ex.Message & Environment.NewLine)
         End Try
     End Sub
 
-    Private Sub MostrarResultados(resultado As String)
-        RichTextBox2.Clear()
-        SplitContainer1.Panel2Collapsed = False
-
-        RichTextBox2.SelectionIndent = 20
-        RichTextBox3.SelectionIndent = 20
-
-        Dim separador As String = "========== ANÁLISIS SINTÁCTICO =========="
-        Dim partes() As String = resultado.Split(New String() {separador}, StringSplitOptions.None)
-
-        If partes.Length >= 2 Then
-            RichTextBox2.Text = partes(0).Replace("========== ANÁLISIS LÉXICO ==========", "").Trim()
-            RichTextBox3.Text = partes(1).Trim()
-        Else
-            RichTextBox2.Text = resultado
-        End If
-
-
+    Private Sub HabilitarEntrada(permitir As Boolean)
+        txtEntradaPrograma.Enabled = permitir
+        btnEnviarEntrada.Enabled = permitir
+        If permitir Then txtEntradaPrograma.Focus()
     End Sub
 
+    ' ================================================================
+    ' COMPILAR MiniLang y, solo al pulsar Ejecutar, interpretar AST con Python.
+    ' ================================================================
+    Private Async Sub EjecutarAnalisis(Optional ejecutarPrograma As Boolean = False)
+        If compilando Then Return
+        If procesoPrograma IsNot Nothing Then
+            Try
+                If Not procesoPrograma.HasExited Then
+                    If ejecutarPrograma Then
+                        RichTextBox2.AppendText(Environment.NewLine &
+                            "El programa anterior sigue ejecutándose." & Environment.NewLine)
+                    End If
+                    Return
+                End If
+            Catch
+            End Try
+        End If
 
+        Dim editor As RichTextBox = ObtenerEditorActivo()
+        If editor Is Nothing Then Return
+
+        Dim rutaEntrada As String = TabControl.SelectedTab.ToolTipText
+        If String.IsNullOrWhiteSpace(rutaEntrada) Then
+            If ejecutarPrograma Then
+                RichTextBox2.Text = "Guarda tu archivo MiniLang antes de ejecutar."
+                SplitContainer1.Panel2Collapsed = False
+            End If
+            Return
+        End If
+
+        compilando = True
+        Try
+            IO.File.WriteAllText(rutaEntrada, editor.Text)
+
+            Dim rutaRaiz As String = IO.Path.GetFullPath(
+                IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", ".."))
+            Dim carpetaPython As String = IO.Path.Combine(rutaRaiz, "Python")
+            Dim rutaPython As String = IO.Path.Combine(carpetaPython, "main.py")
+            Dim rutaPythonExe As String = IO.Path.Combine(carpetaPython, ".venv", "Scripts", "python.exe")
+            Dim rutaCodigo As String = IO.Path.Combine(
+                IO.Path.GetDirectoryName(rutaEntrada), "codigo_intermedio.txt")
+            Dim rutaAst As String = IO.Path.Combine(
+                IO.Path.GetDirectoryName(rutaEntrada), "programa_minilang_ast.json")
+
+            SplitContainer1.Panel2Collapsed = False
+            RichTextBox2.Clear()
+            RichTextBox3.Clear()
+            HabilitarEntrada(False)
+
+            If Not IO.File.Exists(rutaPython) Then
+                RichTextBox2.Text = "ERROR: no se encontró main.py en " & rutaPython
+                Return
+            End If
+            If Not IO.File.Exists(rutaPythonExe) Then
+                ' En equipos de compañeros no habrá necesariamente una carpeta .venv.
+                rutaPythonExe = "python"
+            End If
+
+            ' Evitar mostrar código generado por compilaciones anteriores.
+            If IO.File.Exists(rutaCodigo) Then IO.File.Delete(rutaCodigo)
+            If IO.File.Exists(rutaAst) Then IO.File.Delete(rutaAst)
+
+            Dim resPython As ResultadoProceso = Await LanzarProcesoAsync(
+                rutaPythonExe, """" & rutaPython & """ """ & rutaEntrada & """", carpetaPython)
+
+            Dim diagnostico As String = (resPython.Salida & vbCrLf & resPython.Error).Trim()
+            Dim tuvoErrores As Boolean = (resPython.Codigo <> 0 OrElse
+                diagnostico.IndexOf("ERROR Léxico", StringComparison.OrdinalIgnoreCase) >= 0 OrElse
+                diagnostico.IndexOf("ERROR Sintáctico", StringComparison.OrdinalIgnoreCase) >= 0 OrElse
+                diagnostico.IndexOf("ERROR Semántico", StringComparison.OrdinalIgnoreCase) >= 0 OrElse
+                diagnostico.IndexOf("Traceback", StringComparison.OrdinalIgnoreCase) >= 0)
+
+            If tuvoErrores Then
+                RichTextBox2.Text = diagnostico
+                Return
+            End If
+
+            If diagnostico.IndexOf("Compilación terminada sin errores",
+                                  StringComparison.OrdinalIgnoreCase) < 0 Then
+                RichTextBox2.Text = diagnostico & vbCrLf &
+                    "No se recibió la confirmación de compilación; no se ejecutará C."
+                Return
+            End If
+
+            If Not IO.File.Exists(rutaCodigo) Then
+                RichTextBox2.Text = "MiniLang compiló, pero no se encontró: " & rutaCodigo
+                Return
+            End If
+
+            RichTextBox3.Text = IO.File.ReadAllText(rutaCodigo)
+            RichTextBox2.Text = "Compilación MiniLang correcta." & vbCrLf
+
+            If Not ejecutarPrograma Then Return
+
+            Dim rutaInterprete As String = IO.Path.Combine(carpetaPython, "interprete.py")
+            If Not IO.File.Exists(rutaInterprete) Then
+                RichTextBox2.AppendText("ERROR: falta interprete.py" & vbCrLf)
+                Return
+            End If
+            If Not IO.File.Exists(rutaAst) Then
+                RichTextBox2.AppendText("ERROR: no se generó el árbol del programa." & vbCrLf)
+                Return
+            End If
+
+            RichTextBox2.AppendText(vbCrLf & "===== SALIDA DEL PROGRAMA =====" & vbCrLf)
+            IniciarProgramaInteractivo(rutaPythonExe, rutaInterprete, rutaAst, carpetaPython)
+
+        Catch ex As Exception
+            RichTextBox2.AppendText(vbCrLf & "ERROR: " & ex.Message & vbCrLf)
+        Finally
+            compilando = False
+        End Try
+    End Sub
+
+    Private Class ResultadoProceso
+        Public Property Codigo As Integer
+        Public Property Salida As String
+        Public Property [Error] As String
+    End Class
+
+    Private Async Function LanzarProcesoAsync(
+        ejecutable As String, argumentos As String, directorio As String) As Task(Of ResultadoProceso)
+
+        Using p As New Process()
+            p.StartInfo = New ProcessStartInfo With {
+                .FileName = ejecutable,
+                .Arguments = argumentos,
+                .WorkingDirectory = directorio,
+                .UseShellExecute = False,
+                .RedirectStandardOutput = True,
+                .RedirectStandardError = True,
+                .CreateNoWindow = True
+            }
+            p.Start()
+            Dim tSalida As Task(Of String) = p.StandardOutput.ReadToEndAsync()
+            Dim tError As Task(Of String) = p.StandardError.ReadToEndAsync()
+            Await Task.Run(Sub() p.WaitForExit())
+            Return New ResultadoProceso With {
+                .Codigo = p.ExitCode,
+                .Salida = Await tSalida,
+                .Error = Await tError
+            }
+        End Using
+    End Function
+
+    Private Sub IniciarProgramaInteractivo(
+        rutaPythonExe As String, rutaInterprete As String,
+        rutaAst As String, directorio As String)
+
+        procesoPrograma = New Process()
+        With procesoPrograma.StartInfo
+            .FileName = rutaPythonExe
+            .Arguments = "-u " & ChrW(34) & rutaInterprete & ChrW(34) &
+                         " " & ChrW(34) & rutaAst & ChrW(34)
+            .WorkingDirectory = directorio
+            .UseShellExecute = False
+            .RedirectStandardInput = True
+            .RedirectStandardOutput = True
+            .RedirectStandardError = True
+            .CreateNoWindow = True
+        End With
+        procesoPrograma.EnableRaisingEvents = True
+        AddHandler procesoPrograma.OutputDataReceived, AddressOf Programa_Mensaje
+        AddHandler procesoPrograma.ErrorDataReceived, AddressOf Programa_Mensaje
+        AddHandler procesoPrograma.Exited, AddressOf Programa_Termino
+        procesoPrograma.Start()
+        procesoPrograma.BeginOutputReadLine()
+        procesoPrograma.BeginErrorReadLine()
+        HabilitarEntrada(True)
+    End Sub
+
+    Private Sub Programa_Mensaje(sender As Object, e As DataReceivedEventArgs)
+        If e.Data Is Nothing OrElse Me.IsDisposed OrElse Not Me.IsHandleCreated Then Return
+        Me.BeginInvoke(New Action(Sub()
+                                      RichTextBox2.AppendText(e.Data & vbCrLf)
+                                      RichTextBox2.SelectionStart = RichTextBox2.TextLength
+                                      RichTextBox2.ScrollToCaret()
+                                  End Sub))
+    End Sub
+
+    Private Sub Programa_Termino(sender As Object, e As EventArgs)
+        Dim p As Process = CType(sender, Process)
+        Dim codigo As Integer = -1
+        Try
+            codigo = p.ExitCode
+        Catch
+        End Try
+        If Me.IsDisposed OrElse Not Me.IsHandleCreated Then Return
+        Me.BeginInvoke(New Action(Sub()
+                                      HabilitarEntrada(False)
+                                      RichTextBox2.AppendText(vbCrLf &
+                                          "===== PROGRAMA FINALIZADO (código " & codigo & ") =====" & vbCrLf)
+                                  End Sub))
+    End Sub
 
 
     ' EVENTOS DEL EDITOR
@@ -480,7 +699,16 @@
     End Sub
 
     Private Sub Form1_FormClosing(sender As Object, e As FormClosingEventArgs) Handles MyBase.FormClosing
-        If Not VerificarArchivosNoGuardados() Then e.Cancel = True
+        If Not VerificarArchivosNoGuardados() Then
+            e.Cancel = True
+            Return
+        End If
+        Try
+            If procesoPrograma IsNot Nothing AndAlso Not procesoPrograma.HasExited Then
+                procesoPrograma.Kill()
+            End If
+        Catch
+        End Try
     End Sub
 
     Private Sub AccesosRapidos(sender As Object, e As EventArgs) Handles Nuevo.Click, Abrir.Click, Guardar.Click, GuardarComo.Click, CerrarPestaña.Click, Deshacer.Click, Rehacer.Click, Copiar.Click, Pegar.Click, Cortar.Click, SeleccionarTodo.Click, Ejecutar.Click
@@ -504,36 +732,7 @@
 
     End Sub
 
-    Private Sub Button1_Click(sender As Object, e As EventArgs) Handles Button1.Click
-        SplitContainer1.Panel2Collapsed = Not SplitContainer1.Panel2Collapsed
-    End Sub
-
-
-    Private Sub SalirToolStripMenuItem_Click(sender As Object, e As EventArgs) Handles SalirToolStripMenuItem.Click
-
-        For Each tab As TabPage In TabControl.TabPages
-
-            If tab.Text.EndsWith("*") Then
-
-                Dim resultado As DialogResult = MessageBox.Show(
-                "Hay archivos sin guardar. ¿Deseas guardarlos antes de salir?",
-                "Confirmar salida",
-                MessageBoxButtons.YesNoCancel,
-                MessageBoxIcon.Warning)
-
-                If resultado = DialogResult.Yes Then
-                    TabControl.SelectedTab = tab
-                    GuardarToolStripMenuItem_Click(Nothing, Nothing)
-
-                ElseIf resultado = DialogResult.Cancel Then
-                    Exit Sub 'Esto detiene el cierre
-                End If
-
-            End If
-
-        Next
-
-        'Si no canceló, cerrar
-        Me.Close()
+    Private Sub Label1_Click(sender As Object, e As EventArgs) Handles Label1.Click
 
     End Sub
+End Class

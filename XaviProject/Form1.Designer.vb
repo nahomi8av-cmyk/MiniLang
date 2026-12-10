@@ -501,7 +501,7 @@ Partial Class Form1
         Label1.Name = "Label1"
         Label1.Size = New Size(428, 31)
         Label1.TabIndex = 0
-        Label1.Text = "Análisis Léxico"
+        Label1.Text = "Salida"
         Label1.TextAlign = ContentAlignment.MiddleCenter
         ' 
         ' Panel2
@@ -537,7 +537,7 @@ Partial Class Form1
         Label2.Name = "Label2"
         Label2.Size = New Size(428, 31)
         Label2.TabIndex = 0
-        Label2.Text = "Análisis Sintáctico"
+        Label2.Text = "Código intermedio"
         Label2.TextAlign = ContentAlignment.MiddleCenter
         ' 
         ' Panel3
