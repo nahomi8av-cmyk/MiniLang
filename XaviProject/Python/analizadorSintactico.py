@@ -1,3 +1,9 @@
+"""Analizador SLR de MiniLang: sintaxis, semántica, TAC y generación de C.
+
+Requiere: pandas, openpyxl y data/tablaSintactica.xlsx.
+La tabla debe usar estados I0...I94, acciones I#, P# y GOTO I#.
+P0 es aceptación; P1-P46 son las producciones acordadas.
+"""
 import os
 import re
 import pandas as pd
@@ -71,6 +77,7 @@ class AnalizadorSintactico:
         self.__tipos_temporales = {}
         self.errores = []
         self.__aceptado = False
+        self.programa_validado = None
         self.codigo_c = ""
         self.archivo_codigo_c = None
 
@@ -263,6 +270,74 @@ class AnalizadorSintactico:
             else:
                 raise ValueError(f'Sentencia no implementada: {clase}')
 
+    # ============================================
+    # INICIALIZACIÓN DEFINIDA: ANÁLISIS DE FLUJO
+    # ============================================
+
+    def __comprobar_inicializacion_expresion(self, expresion, inicializadas):
+        """Valida cada lectura de identificadores en una expresión.
+
+        Los números, caracteres y cadenas no dependen de una variable.
+        """
+        clase = expresion[0]
+        if clase == 'identificador':
+            nombre, linea = expresion[1], expresion[2]
+            if nombre in self.__tabla_simbolos and nombre not in inicializadas:
+                self.__error_semantico(
+                    linea, f'variable "{nombre}" utilizada sin inicializar'
+                )
+        elif clase == 'unaria':
+            self.__comprobar_inicializacion_expresion(expresion[2], inicializadas)
+        elif clase == 'binaria':
+            self.__comprobar_inicializacion_expresion(expresion[2], inicializadas)
+            self.__comprobar_inicializacion_expresion(expresion[3], inicializadas)
+
+    def __comprobar_inicializacion_bloque(self, sentencias, inicializadas):
+        """Devuelve variables DEFINITIVAMENTE inicializadas al salir del bloque.
+
+        switch: intersección de todos los casos y default (solo las que
+        reciben un valor en cualquier camino pueden considerarse inicializadas).
+        do-while: el cuerpo se ejecuta al menos una vez, salvo error de ejecución.
+        """
+        estado = set(inicializadas)
+        for sentencia in sentencias:
+            clase = sentencia[0]
+            if clase == 'asignacion':
+                _, nombre, expresion, _linea = sentencia
+                self.__comprobar_inicializacion_expresion(expresion, estado)
+                if nombre in self.__tabla_simbolos:
+                    estado.add(nombre)
+            elif clase == 'entrada':
+                nombre = sentencia[1]
+                if nombre in self.__tabla_simbolos:
+                    estado.add(nombre)  # read solo se completa al recibir un dato
+            elif clase == 'salida':
+                self.__comprobar_inicializacion_expresion(sentencia[1], estado)
+            elif clase == 'iteracion':
+                _, cuerpo, condicion, _linea = sentencia
+                estado = self.__comprobar_inicializacion_bloque(cuerpo, estado)
+                # La condición de do-while se evalúa DESPUÉS del cuerpo.
+                self.__comprobar_inicializacion_expresion(condicion[1], estado)
+                self.__comprobar_inicializacion_expresion(condicion[3], estado)
+            elif clase == 'seleccion':
+                _, nombre, casos, por_defecto, linea = sentencia
+                if nombre in self.__tabla_simbolos and nombre not in estado:
+                    self.__error_semantico(
+                        linea, f'variable "{nombre}" utilizada sin inicializar'
+                    )
+                salidas = [
+                    self.__comprobar_inicializacion_bloque(caso[2], estado.copy())
+                    for caso in casos
+                ]
+                salidas.append(
+                    self.__comprobar_inicializacion_bloque(por_defecto, estado.copy())
+                )
+                # No se conoce qué case se ejecutará.
+                estado = set.intersection(*salidas)
+            else:
+                raise ValueError(f'Sentencia no implementada: {clase}')
+        return estado
+
     def __generar_error(self, estado, actual, linea):
         esperados = []
         for terminal in self.__terminales:
@@ -320,8 +395,13 @@ class AnalizadorSintactico:
                             else:
                                 programa = self.__valores[0]
                                 self.__registrar_declaraciones(programa[1])
-                                self.__sentencias(programa[2])
+                                # Validar antes de generar TAC o ejecutar.
                                 if not self.errores:
+                                    self.__comprobar_inicializacion_bloque(programa[2], set())
+                                if not self.errores:
+                                    self.__sentencias(programa[2])
+                                if not self.errores:
+                                    self.programa_validado = programa
                                     self.codigo_intermedio = self.__construir_intermedio_c()
                                     self.codigo_c = self.__construir_codigo_c(programa)
                                     # El main.py sigue guardando codigo_intermedio en .txt.
