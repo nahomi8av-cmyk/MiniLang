@@ -1,9 +1,3 @@
-"""Analizador SLR de MiniLang: sintaxis, semántica, TAC y generación de C.
-
-Requiere: pandas, openpyxl y data/tablaSintactica.xlsx.
-La tabla debe usar estados I0...I94, acciones I#, P# y GOTO I#.
-P0 es aceptación; P1-P46 son las producciones acordadas.
-"""
 import os
 import re
 import pandas as pd
@@ -487,7 +481,6 @@ class AnalizadorSintactico:
 
         nombres_tipo = {0: 'int', 1: 'float', 2: 'char'}
         resultado = [
-            '/* Codigo intermedio de MiniLang expresado en C (tres direcciones). */',
             '#include <stdio.h>',
             '',
             'int main(void) {',

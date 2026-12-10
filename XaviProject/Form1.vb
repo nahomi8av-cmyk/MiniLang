@@ -484,8 +484,9 @@ Public Class Form1
         If Me.IsDisposed OrElse Not Me.IsHandleCreated Then Return
         Me.BeginInvoke(New Action(Sub()
                                       HabilitarEntrada(False)
-                                      RichTextBox2.AppendText(vbCrLf &
-                                          "===== PROGRAMA FINALIZADO (código " & codigo & ") =====" & vbCrLf)
+                                      RichTextBox2.AppendText(
+    vbCrLf & "===== PROGRAMA FINALIZADO =====" & vbCrLf
+)
                                   End Sub))
     End Sub
 
