@@ -1,7 +1,3 @@
-"""Ejecutor MiniLang: interpreta el AST validado, sin GCC ni eval().
-Uso: python -u interprete.py ruta/programa_ast.json
-La salida estándar se conecta a la consola del IDE y la entrada a su caja 'Entrada'.
-"""
 import json
 import math
 import re
@@ -98,9 +94,11 @@ class InterpreteMiniLang:
                         self.valores[nombre] = int(dato)
                     elif tipo == 'float':
                         self.valores[nombre] = float(dato)
-                    else:
-                        if not dato: raise ValueError()
-                        self.valores[nombre] = dato[0]
+                    elif tipo == 'char':
+                        if len(dato) != 1:
+                            raise ValueError()
+
+                        self.valores[nombre] = dato
                 except ValueError:
                     raise ErrorEjecucion(f'Entrada inválida para {nombre} ({tipo}): {dato!r}')
             elif clase == 'salida':
